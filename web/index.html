@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Naval SE 3D-modellhantering</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚢</text></svg>" />
+  <style>
+    body {
+      font-family: sans-serif;
+      max-width: 900px;
+      margin: 24px auto;
+      padding: 0 16px;
+    }
+    #viewport {
+      width: 100%;
+      height: 450px;
+      border: 1px solid #ccc;
+      margin-top: 12px;
+    }
+    .ok { color: green; }
+    .err { color: red; }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <h1>Naval SE Prototyp (.glb + manifest.json)</h1>
+
+  <h3>1. Ladda upp .zip-paket</h3>
+  <input type="file" id="zipInput" accept=".zip" />
+  <button id="uploadBtn">Ladda upp</button>
+  <div id="uploadStatus"></div>
+
+  <h3>2. Godkända modeller</h3>
+  <ul id="modelList">
+    <li>Inga modeller uppladdade ännu.</li>
+  </ul>
+
+  <h3>3. 3D-visning i körtid</h3>
+  <div id="modelInfo">Välj en modell i listan ovan.</div>
+  <div id="viewport"></div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+    const container = document.getElementById('viewport');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x222222);
+
+    const camera = new THREE.PerspectiveCamera(50, container.clientWidth / container.clientHeight, 0.1, 200);
+    camera.position.set(8, 5, 10);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+    dirLight.position.set(10, 15, 10);
+    scene.add(dirLight);
+    scene.add(new THREE.GridHelper(20, 20));
+
+    const modelGroup = new THREE.Group();
+    scene.add(modelGroup);
+
+    const gltfLoader = new GLTFLoader();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    const zipInput = document.getElementById('zipInput');
+    const uploadBtn = document.getElementById('uploadBtn');
+    const uploadStatus = document.getElementById('uploadStatus');
+    const modelList = document.getElementById('modelList');
+    const modelInfo = document.getElementById('modelInfo');
+
+    uploadBtn.addEventListener('click', async () => {
+      const file = zipInput.files[0];
+      if (!file) {
+        uploadStatus.innerHTML = '<p class="err">Välj en .zip-fil först.</p>';
+        return;
+      }
+
+      const res = await fetch('/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/zip' },
+        body: file
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        const errs = (data.errors || []).map(e => `<li>${escapeHtml(e)}</li>`).join('');
+        uploadStatus.innerHTML = `<p class="err">Fel (400):</p><ul class="err">${errs}</ul>`;
+        return;
+      }
+
+      uploadStatus.innerHTML = `<p class="ok">Godkänd! ${escapeHtml(data.model.name)} v${escapeHtml(data.model.version)}</p>`;
+      await refreshModelList();
+      await loadModelInScene(data.model.id);
+    });
+
+    async function refreshModelList() {
+      const res = await fetch('/models');
+      const data = await res.json();
+      const models = data.models || [];
+
+      if (models.length === 0) {
+        modelList.innerHTML = '<li>Inga modeller uppladdade ännu.</li>';
+        return;
+      }
+
+      modelList.innerHTML = '';
+      for (const m of models) {
+        const li = document.createElement('li');
+        const btn = document.createElement('button');
+        btn.textContent = `${m.name} (v${m.version}) - ${m.triangleCount} trianglar, ${m.lanternCount} lanternor`;
+        btn.addEventListener('click', () => loadModelInScene(m.id));
+        li.appendChild(btn);
+        modelList.appendChild(li);
+      }
+    }
+
+    async function loadModelInScene(id) {
+      const res = await fetch(`/models/${id}`);
+      const details = await res.json();
+      const manifest = details.manifest || {};
+
+      while (modelGroup.children.length > 0) {
+        modelGroup.remove(modelGroup.children[0]);
+      }
+
+      gltfLoader.load(details.glbUrl, (gltf) => {
+        modelGroup.add(gltf.scene);
+
+        const lanterns = manifest.lanterns || [];
+        for (const l of lanterns) {
+          const color = l.color || '#ffffff';
+          const sphere = new THREE.Mesh(
+            new THREE.SphereGeometry(0.14, 16, 16),
+            new THREE.MeshBasicMaterial({ color })
+          );
+          sphere.position.set(l.x, l.y, l.z);
+          modelGroup.add(sphere);
+
+          const light = new THREE.PointLight(color, 2.5, 6);
+          light.position.set(l.x, l.y, l.z);
+          modelGroup.add(light);
+        }
+
+        modelInfo.textContent = `Visar: ${details.name} (v${details.version}) | Trianglar: ${details.triangleCount} | Lanternor: ${lanterns.length}`;
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, s => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[s]));
+    }
+
+    refreshModelList();
+  </script>
+</body>
+</html>
