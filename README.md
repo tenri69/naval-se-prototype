@@ -2,6 +2,8 @@
 
 En enkel prototyp jag byggde i Java och HTML/Three.js för att testa hur man kan ladda in 3D-modeller i körtid utan att behöva bygga om hela huvudprogrammet.
 
+[Se bilder från demon här (PDF)](demo.pdf)
+
 ## Hur det funkar
 
 1. Man packar ihop sin 3D-modell (`model.glb`) och lite metadata (`manifest.json`) i en vanlig `.zip`-fil.
@@ -28,3 +30,5 @@ I mappen `sample-data` finns två färdiga `.zip`-filer att testa med:
 
 - `corvette-valid.zip` är en enkel båtmodell som blir godkänd och visas i 3D.
 - `broken-model.zip` saknar `model.glb` och visar hur valideringen stoppar trasiga filer.
+
+
